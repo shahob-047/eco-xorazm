@@ -132,6 +132,19 @@ test('public pages, OAuth, membership, privacy, moderation, missions, events and
   assert.match(deniedLink.response.headers.get('location'), /^\/\?notice=/);
   await authenticate('telegram',{subject:'unregistered-user',username:'no_account'},null,{fail:true});
 
+  const registered = await request('auth/register',{method:'POST',body:{email:'password@example.test',password:'correct-horse-battery-staple'},status:201});
+  const passwordCookie = cookieFrom(registered.response,'eco_session');
+  assert.ok(passwordCookie);
+  assert.equal((await get('session',passwordCookie)).user.canLinkTelegram,false);
+  await request('auth/register',{method:'POST',body:{email:'password@example.test',password:'correct-horse-battery-staple'},status:409});
+  await request('auth/login',{method:'POST',body:{email:'password@example.test',password:'incorrect-password'},status:401});
+  const signedIn = await request('auth/login',{method:'POST',body:{email:'password@example.test',password:'correct-horse-battery-staple'}});
+  assert.ok(cookieFrom(signedIn.response,'eco_session'));
+  const linkedGoogle = await authenticate('google',{subject:'password-user-google',email:'password@example.test'});
+  assert.equal((await get('session',linkedGoogle)).user.id,(await get('session',passwordCookie)).user.id);
+  await request('auth/register',{method:'POST',body:{email:'weak@example.test',password:'short'},status:400});
+  await request('auth/register',{method:'POST',body:{email:'shahob0044@gmail.com',password:'correct-horse-battery-staple'},status:403});
+
   for (const id of [alexInfo.id,beaInfo.id]) await patch('admin/users/' + id,owner,{action:'membership',status:'Approved'});
   const directory = await get('admin/users?faculty=comput&year=2',owner);
   assert.deepEqual(directory.items.map(row=>row.id),[beaInfo.id]);

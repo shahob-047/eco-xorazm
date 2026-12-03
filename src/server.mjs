@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openDatabase } from './db.mjs';
 import { createAuth } from './auth.mjs';
@@ -30,12 +31,18 @@ const json = (res, status, data) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(data));
 };
 
-export function createApp({ env = process.env, db = openDatabase(env.DATABASE_PATH || './data/club.sqlite'), fetcher = fetch, logger = console } = {}) {
+function databaseFromEnv(env) {
+  const directory = env.DATA_DIRECTORY || (env.DATABASE_PATH ? dirname(env.DATABASE_PATH) : './data');
+  const legacyPath = env.LEGACY_DATABASE_PATH || env.DATABASE_PATH || join(directory, 'club.sqlite');
+  return openDatabase(directory, legacyPath);
+}
+
+export function createApp({ env = process.env, db = databaseFromEnv(env), fetcher = fetch, sendMail, logger = console } = {}) {
   const originUrl = new URL(env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:3000');
   ensure(originUrl.protocol === 'https:' || (originUrl.protocol === 'http:' &&
     ['localhost', '127.0.0.1', '[::1]'].includes(originUrl.hostname)), 500, 'APP_ORIGIN must be an HTTPS origin or a local HTTP origin.');
   const origin = originUrl.origin;
-  const auth = createAuth(db, env, origin, fetcher);
+  const auth = createAuth(db, env, origin, fetcher, sendMail, logger);
   const secure = originUrl.protocol === 'https:';
   const policy = "default-src 'self'; img-src 'self' https:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" + (secure ? '; upgrade-insecure-requests' : '');
   const assets = { ...assetTypes };
@@ -91,6 +98,22 @@ export function createApp({ env = process.env, db = openDatabase(env.DATABASE_PA
       if (path === '/api/logout' && method === 'POST') {
         auth.logout(req, res);
         json(res, 200, { ok: true });
+        return;
+      }
+      if (path === '/api/auth/register' && method === 'POST') {
+        json(res, 201, await auth.register(req, res, await readJson(req)));
+        return;
+      }
+      if (path === '/api/auth/login' && method === 'POST') {
+        json(res, 200, await auth.passwordLogin(req, res, await readJson(req)));
+        return;
+      }
+      if (path === '/api/auth/reset/request' && method === 'POST') {
+        json(res, 200, await auth.requestPasswordReset(req, await readJson(req)));
+        return;
+      }
+      if (path === '/api/auth/reset/confirm' && method === 'POST') {
+        json(res, 200, await auth.resetPassword(req, res, await readJson(req)));
         return;
       }
       if (path === '/api/home' && method === 'GET') {

@@ -1,15 +1,24 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { ensure, audit, limit } from './http.mjs';
 
 const OWNER_EMAIL = 'shahob0044@gmail.com';
 const sessionDuration = 7 * 24 * 60 * 60 * 1000;
 const attemptDuration = 10 * 60 * 1000;
+const derive = promisify(scryptCallback);
 const random = () => randomBytes(32).toString('base64url');
 export const digest = value => createHash('sha256').update(value).digest('hex');
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' &&
   Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const normalizeEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 
-export function createAuth(db, env, origin, fetcher = fetch) {
+function credentials(email, password) {
+  ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254, 400, 'Enter a valid email address.');
+  ensure(typeof password === 'string' && password.length >= 12 && password.length <= 128,
+    400, 'Password must be between 12 and 128 characters.');
+}
+
+export function createAuth(db, env, origin, fetcher = fetch, sendMail, logger = console) {
   const secure = origin.startsWith('https:');
   const cookieName = secure ? '__Host-eco_session' : 'eco_session';
   const attemptName = secure ? '__Host-eco_oauth' : 'eco_oauth';
@@ -34,6 +43,19 @@ export function createAuth(db, env, origin, fetcher = fetch) {
     },
   };
   const resolvers = new Map();
+  let lastCleanup = 0;
+
+  function cleanupAuthState() {
+    const now = Date.now();
+    if (now - lastCleanup < 60 * 60 * 1000) return;
+    db.transaction(() => {
+      db.run('DELETE FROM oauth_attempts WHERE expires<=?', now);
+      db.run('DELETE FROM sessions WHERE expires<=?', now);
+      db.run('DELETE FROM password_reset_codes WHERE expires<=?', now);
+      db.run('DELETE FROM rate_limits WHERE bucket<?', now - 86400000);
+    });
+    lastCleanup = now;
+  }
 
   function cookie(req, name) {
     return (req.headers.cookie || '').split(';').map(part => part.trim())
@@ -48,7 +70,7 @@ export function createAuth(db, env, origin, fetcher = fetch) {
   function session(req) {
     const token = cookie(req, cookieName);
     if (!token) return null;
-    return db.one(`SELECT u.*, s.provider AS session_provider, p.user_id IS NOT NULL AS registered FROM sessions s
+    return db.one(`SELECT u.*, s.auth_method AS session_provider, p.user_id IS NOT NULL AS registered FROM sessions s
       JOIN users u ON u.id=s.user_id LEFT JOIN profiles p ON p.user_id=u.id
       WHERE s.token_hash=? AND s.expires>? AND u.suspended=0`, digest(token), Date.now()) || null;
   }
@@ -63,7 +85,9 @@ export function createAuth(db, env, origin, fetcher = fetch) {
     ensure(!user.suspended, 403, 'This account is suspended.');
     logout(req, res);
     const token = random();
-    db.run('INSERT INTO sessions (token_hash,user_id,expires,provider) VALUES (?,?,?,?)', digest(token), user.id, Date.now() + sessionDuration, provider);
+    db.run('INSERT INTO sessions (token_hash,user_id,expires,provider,auth_method) VALUES (?,?,?,?,?)',
+      digest(token), user.id, Date.now() + sessionDuration, provider === 'password' ? 'google' : provider,
+      provider);
     setCookie(res, cookieName, token, sessionDuration);
   }
 
@@ -71,7 +95,13 @@ export function createAuth(db, env, origin, fetcher = fetch) {
     const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
     ensure(payload.email_verified === true && /^[^\s@]+@[^\s@]+$/.test(email), 403, 'Use a Google account with a verified email.');
     return db.transaction(() => {
-      const existing = db.one('SELECT * FROM users WHERE google_subject=?', payload.sub);
+      let existing = db.one('SELECT * FROM users WHERE google_subject=?', payload.sub);
+      const emailMatch = db.one('SELECT * FROM users WHERE lower(email)=?', email);
+      if (!existing && emailMatch) {
+        ensure(emailMatch.google_subject.startsWith('password:'), 409, 'This email is already associated with another account.');
+        db.run('UPDATE users SET google_subject=? WHERE id=?', payload.sub, emailMatch.id);
+        existing = emailMatch;
+      }
       const owner = Number(email === OWNER_EMAIL);
       ensure(!existing?.suspended, 403, 'This account is suspended.');
       ensure(!existing?.is_owner || owner, 403, 'The owner must use the designated Google account.');
@@ -121,9 +151,7 @@ export function createAuth(db, env, origin, fetcher = fetch) {
       const state = random();
       const nonce = random();
       const verifier = random();
-      db.run('DELETE FROM oauth_attempts WHERE expires<=?', Date.now());
-      db.run('DELETE FROM sessions WHERE expires<=?', Date.now());
-      db.run('DELETE FROM rate_limits WHERE bucket<?', Date.now() - 86400000);
+      cleanupAuthState();
       db.run('INSERT INTO oauth_attempts VALUES (?,?,?,?,?,?,?)',
         digest(handleToken), state, nonce, verifier, providerName, isLink ? actor.id : null, Date.now() + attemptDuration);
       setCookie(res, attemptName, handleToken, attemptDuration);
@@ -181,8 +209,142 @@ export function createAuth(db, env, origin, fetcher = fetch) {
     res.writeHead(303, { Location: attempt.user_id ? '/#profile' : '/#dashboard' }).end();
   }
 
+  async function register(req, res, input) {
+    const email = normalizeEmail(input.email);
+    credentials(email, input.password);
+    ensure(email !== OWNER_EMAIL, 403, 'The club owner must use the designated Google account.');
+    cleanupAuthState();
+    limit(db, 'password-register:' + req.socket.remoteAddress, [[3600000, 8]]);
+    ensure(!db.one('SELECT id FROM users WHERE lower(email)=?', email), 409, 'An account with this email already exists.');
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = (await derive(input.password, salt, 64)).toString('hex');
+    const user = db.transaction(() => {
+      ensure(!db.one('SELECT id FROM users WHERE lower(email)=?', email), 409, 'An account with this email already exists.');
+      const result = db.run('INSERT INTO users (google_subject,email) VALUES (?,?)', 'password:' + random(), email);
+      const userId = Number(result.lastInsertRowid);
+      db.run('INSERT INTO password_credentials (user_id,salt,password_hash) VALUES (?,?,?)', userId, salt, passwordHash);
+      return db.one('SELECT * FROM users WHERE id=?', userId);
+    });
+    login(req, res, user, 'password');
+    return { ok: true };
+  }
+
+  async function passwordLogin(req, res, input) {
+    const email = normalizeEmail(input.email);
+    ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254, 400, 'Enter a valid email address.');
+    ensure(typeof input.password === 'string' && input.password.length > 0 && input.password.length <= 128,
+      400, 'Enter your password.');
+    cleanupAuthState();
+    limit(db, 'password-login-ip:' + req.socket.remoteAddress, [[60000, 20], [3600000, 120]]);
+    limit(db, 'password-login-account:' + email, [[60000, 8], [3600000, 30]]);
+    const account = db.one(`SELECT u.*,c.salt,c.password_hash FROM password_credentials c
+      JOIN users u ON u.id=c.user_id WHERE lower(u.email)=?`, email);
+    const salt = account?.salt || '00000000000000000000000000000000';
+    const candidate = (await derive(input.password, salt, 64)).toString('hex');
+    ensure(account && equal(candidate, account.password_hash), 401, 'Email or password is incorrect.');
+    login(req, res, account, 'password');
+    return { ok: true };
+  }
+
+  async function sendPasswordResetEmail(to, code) {
+    if (sendMail) return sendMail({ to, code });
+    const nodemailer = await import('nodemailer');
+    const transport = nodemailer.default.createTransport({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      auth: { user: env.GMAIL_USER, pass: env.GMAIL_APP_PASSWORD.replace(/\s/g, '') },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 10000,
+    });
+    try {
+      await transport.sendMail({
+        from: '"Eco Khwarizmi" <' + env.GMAIL_USER + '>',
+        to,
+        subject: 'Your Eco Khwarizmi password reset code',
+        text: 'Your password reset code is ' + code + '. It expires in 10 minutes. If you did not request this, ignore this email.',
+      });
+    } finally {
+      transport.close();
+    }
+  }
+
+  async function requestPasswordReset(req, input) {
+    const email = normalizeEmail(input.email);
+    ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254, 400, 'Enter a valid email address.');
+    ensure(env.GMAIL_USER && env.GMAIL_APP_PASSWORD, 503, 'Password recovery is not configured.');
+    cleanupAuthState();
+    limit(db, 'password-reset-request-ip:' + req.socket.remoteAddress, [[3600000, 10]]);
+    limit(db, 'password-reset-request-email:' + email, [[3600000, 3]]);
+    const account = db.one(`SELECT u.id FROM users u JOIN password_credentials c ON c.user_id=u.id
+      WHERE lower(u.email)=?`, email);
+    const code = String(randomInt(10000000, 100000000));
+    const salt = randomBytes(16).toString('hex');
+    const codeHash = (await derive(code, salt, 64)).toString('hex');
+    if (account) {
+      const expires = Date.now() + 10 * 60 * 1000;
+      db.transaction(() => {
+        db.run('DELETE FROM password_reset_codes WHERE user_id=?', account.id);
+        db.run('INSERT INTO password_reset_codes (user_id,salt,code_hash,expires) VALUES (?,?,?,?)',
+          account.id, salt, codeHash, expires);
+      });
+      setImmediate(() => {
+        try {
+          if (!db.one('SELECT 1 FROM password_reset_codes WHERE user_id=? AND code_hash=?', account.id, codeHash)) return;
+          void sendPasswordResetEmail(email, code).catch(error => {
+            logger.error(error);
+            try {
+              db.run('DELETE FROM password_reset_codes WHERE user_id=? AND code_hash=?', account.id, codeHash);
+            } catch (cleanupError) {
+              logger.error(cleanupError);
+            }
+          });
+        } catch (error) {
+          logger.error(error);
+        }
+      });
+    }
+    return { ok: true };
+  }
+
+  async function resetPassword(req, res, input) {
+    const email = normalizeEmail(input.email);
+    ensure(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254, 400, 'Enter a valid email address.');
+    credentials(email, input.new_password);
+    ensure(typeof input.code === 'string' && /^\d{8}$/.test(input.code), 400, 'Enter the 8-digit reset code.');
+    limit(db, 'password-reset-confirm-ip:' + req.socket.remoteAddress, [[3600000, 20]]);
+    const account = db.one(`SELECT u.id FROM users u JOIN password_credentials c ON c.user_id=u.id
+      WHERE lower(u.email)=?`, email);
+    const reset = account && db.transaction(() => {
+      const row = db.one('SELECT * FROM password_reset_codes WHERE user_id=?', account.id);
+      if (!row || row.expires <= Date.now() || row.attempts >= 5) return null;
+      if (db.run(`UPDATE password_reset_codes SET attempts=attempts+1
+        WHERE user_id=? AND code_hash=? AND attempts<5 AND expires>?`,
+        account.id, row.code_hash, Date.now()).changes !== 1) return null;
+      return row;
+    });
+    ensure(reset, 400, 'The reset code is invalid or expired.');
+    const candidate = (await derive(input.code, reset.salt, 64)).toString('hex');
+    ensure(equal(candidate, reset.code_hash), 400, 'The reset code is invalid or expired.');
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = (await derive(input.new_password, salt, 64)).toString('hex');
+    db.transaction(() => {
+      const current = db.one('SELECT * FROM password_reset_codes WHERE user_id=?', account.id);
+      ensure(current?.code_hash === reset.code_hash && current.expires > Date.now(),
+        400, 'The reset code is invalid or expired.');
+      db.run('UPDATE password_credentials SET salt=?,password_hash=? WHERE user_id=?', salt, passwordHash, account.id);
+      db.run('DELETE FROM password_reset_codes WHERE user_id=?', account.id);
+      db.run('DELETE FROM sessions WHERE user_id=?', account.id);
+    });
+    logout(req, res);
+    return { ok: true };
+  }
+
   return {
-    session, logout, handle,
-    available: Object.fromEntries(Object.entries(providers).map(([key, provider]) => [key, Boolean(provider.id && provider.secret)])),
+    session, logout, handle, register, passwordLogin, requestPasswordReset, resetPassword,
+    available: { ...Object.fromEntries(Object.entries(providers).map(([key, provider]) =>
+      [key, Boolean(provider.id && provider.secret)])), password: true,
+      passwordRecovery: Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD) },
   };
 }

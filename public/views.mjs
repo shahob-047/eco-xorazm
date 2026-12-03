@@ -71,12 +71,30 @@ export function about(session) {
 
 export function login(session, message = '') {
   if (session.user) return page('You are signed in', null, button('Open your dashboard', '#dashboard', true), { reading: true });
-  return page('Join Eco Khwarizmi', 'Sign in with Google to begin registration. Existing members can also sign in using a linked Telegram account.', `
+  return page('Join Eco Khwarizmi', 'Create an account or sign in to continue to the club member portal.', `
     <div class="panel flow"><ol class="steps"><li aria-current="step">Authentication</li><li>Personal information</li><li>Membership</li><li>Review</li></ol>
     ${message ? `<p class="notice error" role="alert">${e(message)}</p>` : ''}
-    <h2 class="subhead">Sign in</h2><div class="buttons">
-    ${session.providers.google ? button('Continue with Google', '/auth/google/start', true) : '<p class="notice">Google sign-in is awaiting configuration.</p>'}
-    ${session.providers.telegram ? button('Sign in with linked Telegram', '/auth/telegram/start') : ''}</div></div>`, { reading: true });
+    <h2 class="subhead">Sign in with email</h2>
+    ${actionForm('auth/login','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
+      field('password','Password','',{type:'password',max:128,autocomplete:'current-password'}),'Sign in')}
+    <h2 class="subhead">Create an account</h2>
+    ${actionForm('auth/register','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
+      field('password','Password','',{type:'password',max:128,autocomplete:'new-password'}) +
+      '<p class="muted">Use at least 12 characters. Your membership will be pending until reviewed.</p>','Create account')}
+    <h2 class="subhead">Or continue with a provider</h2><div class="buttons">
+    ${session.providers.google ? button('Continue with Google', '/auth/google/start') : ''}
+    ${session.providers.telegram ? button('Sign in with linked Telegram', '/auth/telegram/start') : ''}
+    ${!session.providers.google && !session.providers.telegram ? '<p class="muted">Google and Telegram sign-in are not configured.</p>' : ''}
+    </div>
+    <h2 class="subhead">Forgot your password?</h2>
+    ${session.providers.passwordRecovery
+      ? `<p class="muted">Request a one-time code by email, then choose a new password. Codes expire after 10 minutes.</p>
+        ${actionForm('auth/reset/request','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}),'Send reset code')}
+        ${actionForm('auth/reset/confirm','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
+          field('code','8-digit reset code','',{max:8,autocomplete:'one-time-code'}) +
+          field('new_password','New password','',{type:'password',max:128,autocomplete:'new-password'}),'Change password')}`
+      : '<p class="notice">Password recovery is not configured. Contact the club administrator.</p>'}
+    </div>`, { reading: true });
 }
 
 export async function content(session, type, parts, params) {

@@ -161,6 +161,22 @@ main.addEventListener('submit', async event => {
     if (values.action === 'roles') values.roles ||= [];
     await api(path,method,values);
     if (path === 'logout') { session = await api('session'); draft = {}; step = 0; }
+    if (path === 'auth/login' || path === 'auth/register') {
+      session = await api('session');
+      announce(path === 'auth/register' ? 'Account created.' : 'Signed in.');
+      location.hash = session.user?.registered ? '#dashboard' : '#profile';
+      return;
+    }
+    if (path === 'auth/reset/request') {
+      announce('If an account exists, a reset code was sent. Check your inbox and spam folder.');
+      return;
+    }
+    if (path === 'auth/reset/confirm') {
+      session = await api('session');
+      announce('Password changed. Sign in with your new password.');
+      location.hash = '#login';
+      return;
+    }
     announce(path === 'logout' ? 'Signed out.' : 'Changes saved.');
     if (form.dataset.after && location.hash !== form.dataset.after) location.hash = form.dataset.after;
     else await render();
