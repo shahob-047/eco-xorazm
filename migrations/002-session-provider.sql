@@ -1,0 +1,1 @@
+ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'google' CHECK (provider IN ('google','telegram'));
