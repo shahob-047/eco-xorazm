@@ -31,7 +31,7 @@ const json = (res, status, data) => {
 };
 
 export function createApp({ env = process.env, db = openDatabase(env.DATABASE_PATH || './data/club.sqlite'), fetcher = fetch, logger = console } = {}) {
-  const originUrl = new URL(env.APP_ORIGIN || 'http://localhost:3000');
+  const originUrl = new URL(env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:3000');
   ensure(originUrl.protocol === 'https:' || (originUrl.protocol === 'http:' &&
     ['localhost', '127.0.0.1', '[::1]'].includes(originUrl.hostname)), 500, 'APP_ORIGIN must be an HTTPS origin or a local HTTP origin.');
   const origin = originUrl.origin;
@@ -120,8 +120,8 @@ export function createApp({ env = process.env, db = openDatabase(env.DATABASE_PA
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { server, db } = createApp();
   const port = Number(process.env.PORT || 3000);
-  const host = process.env.BIND_HOST || '127.0.0.1';
-  server.listen(port, host, () => console.log('Eco Khwarizmi at ' + (process.env.APP_ORIGIN || 'http://localhost:' + port)));
+  const host = process.env.BIND_HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
+  server.listen(port, host, () => console.log('Eco Khwarizmi at ' + (process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:' + port)));
   const stop = () => server.close(() => { db.close(); process.exitCode = 0; });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
