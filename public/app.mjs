@@ -1,5 +1,5 @@
 import { api, button, e, page, readForm } from './ui.mjs';
-import { about, community, content, dashboard, feedback, home, login, profileView } from './views.mjs';
+import { about, community, content, dashboard, feedback, forgotPassword, home, login, profileView, registration } from './views.mjs';
 import { administration } from './admin.mjs';
 
 const main = document.querySelector('main');
@@ -7,6 +7,9 @@ const menu = document.querySelector('#menu');
 const nav = document.querySelector('#navigation');
 const account = document.querySelector('#account');
 const toast = document.querySelector('#toast');
+const themeToggle = document.querySelector('#theme-toggle');
+let theme = localStorage.getItem('eco-theme');
+if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 let session;
 let draft = {};
 let step = 0;
@@ -14,6 +17,22 @@ let generation = 0;
 let toastTimer;
 let notice = new URL(location.href).searchParams.get('notice') || '';
 if (notice) history.replaceState(null, '', location.pathname + location.hash);
+
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  const next = theme === 'dark' ? 'light' : 'dark';
+  themeToggle.setAttribute('aria-label', 'Switch to ' + next + ' theme');
+  themeToggle.setAttribute('title', 'Switch to ' + next + ' theme');
+  themeToggle.setAttribute('aria-pressed', String(theme === 'light'));
+  themeToggle.querySelector('span').textContent = theme === 'dark' ? '☼' : '☾';
+  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#091812' : '#eff5ef';
+}
+applyTheme();
+themeToggle.addEventListener('click', () => {
+  theme = theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('eco-theme', theme);
+  applyTheme();
+});
 
 function applyHeader(route) {
   const links = [['home','Home'],['about','About'],['missions','Missions'],['events','Upcoming events'],['community','Community'],['feedback','Feedback']];
@@ -63,6 +82,8 @@ async function render({ focus = false, refresh = false } = {}) {
     if (route === 'home') html = await home(session);
     else if (route === 'about') html = about(session);
     else if (route === 'login') { html = login(session,notice); notice = ''; }
+    else if (route === 'register') { html = registration(session,notice); notice = ''; }
+    else if (route === 'forgot-password') { html = forgotPassword(session,notice); notice = ''; }
     else if (route === 'missions' || route === 'events') html = await content(session,route,parts,params);
     else if (route === 'community') html = await community(session,params);
     else if (route === 'feedback') html = await feedback(session,parts[1]);
@@ -156,6 +177,10 @@ main.addEventListener('submit', async event => {
     }
     const path = form.dataset.api;
     const method = form.dataset.method;
+    if (path === 'auth/register') {
+      if (values.password !== values.confirm_password) throw new Error('The passwords do not match.');
+      delete values.confirm_password;
+    }
     if (typeof values.published === 'string') values.published = values.published === '1';
     if (path === 'admin/roles' || path.startsWith('admin/roles/')) values.permissions ||= [];
     if (values.action === 'roles') values.roles ||= [];

@@ -27,7 +27,7 @@ export function empty(title, copy, icon = '✧') {
 }
 
 export function page(title, subtitle, body, options = {}) {
-  return `<div class="page"><div class="shell ${options.reading ? 'reading' : ''}">
+  return `<div class="page${options.className ? ' ' + e(options.className) : ''}"><div class="shell ${options.reading ? 'reading' : ''}">
     <div class="page-title">${options.back ? button(options.back[0], options.back[1]) : ''}
     ${options.kicker ? `<span class="eyebrow">${e(options.kicker)}</span>` : ''}
     <h1>${e(title)}</h1>${subtitle ? `<p>${e(subtitle)}</p>` : ''}</div>${body}</div></div>`;
@@ -36,7 +36,7 @@ export function page(title, subtitle, body, options = {}) {
 export const notice = '<p class="notice error" data-form-error role="alert"></p>';
 
 export function actionForm(path, method, fields, label, options = {}) {
-  return `<form data-api="${e(path)}" data-method="${e(method)}"${options.after ? ` data-after="${e(options.after)}"` : ''}>
+  return `<form${options.className ? ` class="${e(options.className)}"` : ''} data-api="${e(path)}" data-method="${e(method)}"${options.after ? ` data-after="${e(options.after)}"` : ''}>
     ${fields}${notice}<div class="buttons">${submit(label, options.primary !== false)}</div></form>`;
 }
 
@@ -60,6 +60,7 @@ export function field(name, label, value, options = {}) {
   const start = `<label class="${options.wide ? 'wide' : ''}">${e(label)}`;
   const required = options.optional ? '' : ' required';
   const length = options.max ? ` maxlength="${options.max}"` : '';
+  const minLength = options.minLength ? ` minlength="${options.minLength}"` : '';
   const type = options.type || 'text';
   if (type === 'textarea') return `${start}<textarea name="${e(name)}"${required}${length}>${e(value)}</textarea></label>`;
   if (options.list) {
@@ -71,6 +72,7 @@ export function field(name, label, value, options = {}) {
       }).join('')}</select></label>`;
   }
   return `${start}<input name="${e(name)}" type="${e(type)}" value="${e(value)}"${required}${length}
+    ${minLength}
     ${options.readonly ? 'readonly' : ''} ${options.autocomplete ? `autocomplete="${e(options.autocomplete)}"` : ''}
     ${options.min != null ? `min="${options.min}"` : ''} ${options.maxValue != null ? `max="${options.maxValue}"` : ''}></label>`;
 }

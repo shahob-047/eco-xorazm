@@ -71,30 +71,59 @@ export function about(session) {
 
 export function login(session, message = '') {
   if (session.user) return page('You are signed in', null, button('Open your dashboard', '#dashboard', true), { reading: true });
-  return page('Join Eco Khwarizmi', 'Create an account or sign in to continue to the club member portal.', `
-    <div class="panel flow"><ol class="steps"><li aria-current="step">Authentication</li><li>Personal information</li><li>Membership</li><li>Review</li></ol>
-    ${message ? `<p class="notice error" role="alert">${e(message)}</p>` : ''}
-    <h2 class="subhead">Sign in with email</h2>
-    ${actionForm('auth/login','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
-      field('password','Password','',{type:'password',max:128,autocomplete:'current-password'}),'Sign in')}
-    <h2 class="subhead">Create an account</h2>
-    ${actionForm('auth/register','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
-      field('password','Password','',{type:'password',max:128,autocomplete:'new-password'}) +
-      '<p class="muted">Use at least 12 characters. Your membership will be pending until reviewed.</p>','Create account')}
-    <h2 class="subhead">Or continue with a provider</h2><div class="buttons">
-    ${session.providers.google ? button('Continue with Google', '/auth/google/start') : ''}
-    ${session.providers.telegram ? button('Sign in with linked Telegram', '/auth/telegram/start') : ''}
-    ${!session.providers.google && !session.providers.telegram ? '<p class="muted">Google and Telegram sign-in are not configured.</p>' : ''}
-    </div>
-    <h2 class="subhead">Forgot your password?</h2>
-    ${session.providers.passwordRecovery
-      ? `<p class="muted">Request a one-time code by email, then choose a new password. Codes expire after 10 minutes.</p>
-        ${actionForm('auth/reset/request','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}),'Send reset code')}
-        ${actionForm('auth/reset/confirm','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
-          field('code','8-digit reset code','',{max:8,autocomplete:'one-time-code'}) +
-          field('new_password','New password','',{type:'password',max:128,autocomplete:'new-password'}),'Change password')}`
-      : '<p class="notice">Password recovery is not configured. Contact the club administrator.</p>'}
-    </div>`, { reading: true });
+  return page('Welcome back', 'Sign in to your Eco Khwarizmi account.', `
+    <section class="auth-card">
+      <div class="auth-card-heading"><span class="auth-kicker">Member access</span><h2>Sign in</h2>
+        <p>Pick up where you left off with the club.</p></div>
+      ${message ? `<p class="notice error" role="alert">${e(message)}</p>` : ''}
+      ${actionForm('auth/login','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
+        field('password','Password','',{type:'password',max:128,autocomplete:'current-password'}),'Sign in',{className:'auth-form'})}
+      <a class="auth-quiet-link" href="#forgot-password">Forgot your password?</a>
+      ${(session.providers.google || session.providers.telegram) ? `<div class="auth-divider"><span>or continue with</span></div>
+        <div class="auth-providers">
+          ${session.providers.google ? button('Continue with Google', '/auth/google/start') : ''}
+          ${session.providers.telegram ? button('Sign in with Telegram', '/auth/telegram/start') : ''}
+        </div>` : '<p class="notice">Google and Telegram sign-in are not configured.</p>'}
+      <p class="auth-switch">New to the club? <a href="#register">Create an account</a></p>
+    </section>`, { reading: true, className: 'auth-page' });
+}
+
+export function registration(session, message = '') {
+  if (session.user) return page('You are signed in', null, button('Open your dashboard', '#dashboard', true), { reading: true });
+  return page('Create your account', 'Join the Eco Khwarizmi community.', `
+    <section class="auth-card">
+      <div class="auth-card-heading"><span class="auth-kicker">Member access</span><h2>Create account</h2>
+        <p>Your membership application will be reviewed after you complete your profile.</p></div>
+      ${message ? `<p class="notice error" role="alert">${e(message)}</p>` : ''}
+      ${actionForm('auth/register','POST',field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
+        field('password','Password','',{type:'password',max:128,minLength:12,autocomplete:'new-password'}) +
+        field('confirm_password','Confirm password','',{type:'password',max:128,minLength:12,autocomplete:'new-password'}) +
+        '<p class="muted">Use at least 12 characters.</p>','Create account',{className:'auth-form'})}
+      ${session.providers.google ? `<div class="auth-divider"><span>or sign up with</span></div>
+        <div class="auth-providers">${button('Continue with Google', '/auth/google/start')}</div>` : ''}
+      <p class="auth-switch">Already have an account? <a href="#login">Sign in</a></p>
+    </section>`, { reading: true, className: 'auth-page' });
+}
+
+export function forgotPassword(session, message = '') {
+  return page('Reset your password', 'We’ll email a one-time code to the address on your account.', `
+    <section class="auth-card">
+      <div class="auth-card-heading"><span class="auth-kicker">Account recovery</span><h2>Forgot password?</h2>
+        <p>Request a code, then use it below to set a new password. Codes expire after 10 minutes.</p></div>
+      ${message ? `<p class="notice error" role="alert">${e(message)}</p>` : ''}
+      ${session.providers.passwordRecovery
+        ? `<div class="auth-recovery-steps">
+            ${actionForm('auth/reset/request','POST',
+              field('email','Email address','',{type:'email',max:254,autocomplete:'email'}),'Email me a code',{className:'auth-form'})}
+            ${actionForm('auth/reset/confirm','POST',
+              field('email','Email address','',{type:'email',max:254,autocomplete:'email'}) +
+              field('code','8-digit reset code','',{max:8,autocomplete:'one-time-code'}) +
+              field('new_password','New password','',{type:'password',max:128,minLength:12,autocomplete:'new-password'}),
+              'Save new password',{className:'auth-form'})}
+          </div>`
+        : '<p class="notice">Password recovery is not configured. Contact the club administrator.</p>'}
+      <p class="auth-switch"><a href="#login">Back to sign in</a></p>
+    </section>`, { reading: true, className: 'auth-page' });
 }
 
 export async function content(session, type, parts, params) {
