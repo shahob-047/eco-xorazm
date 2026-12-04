@@ -8,6 +8,8 @@ export const feedbackCategories = ['Complaint', 'Suggestion', 'General feedback'
 export const feedbackStates = ['Submitted', 'Under Review', 'Accepted', 'Rejected', 'Resolved'];
 const ratingFields = [['contribution', 'Contribution'], ['cooperation', 'Cooperation'], ['participation', 'Participation'], ['responsibility', 'Responsibility']];
 const stars = [1, 2, 3, 4, 5].map(i => [i, i + (i === 1 ? ' star' : ' stars')]);
+const googleSignInButton = () => `<a class="button google-signin" href="/auth/google/start">
+  <span class="google-mark" aria-hidden="true">G</span><span>Continue with Google</span></a>`;
 
 function intro() {
   return `<div class="cols intro"><div><span class="eyebrow">About the club</span><h2>Student-led. Rooted in our campus.</h2>
@@ -81,9 +83,9 @@ export function login(session, message = '') {
       <a class="auth-quiet-link" href="#forgot-password">Forgot your password?</a>
       ${(session.providers.google || session.providers.telegram) ? `<div class="auth-divider"><span>or continue with</span></div>
         <div class="auth-providers">
-          ${session.providers.google ? button('Continue with Google', '/auth/google/start') : ''}
+          ${session.providers.google ? googleSignInButton() : '<p class="notice">Google sign-in is unavailable. Configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server.</p>'}
           ${session.providers.telegram ? button('Sign in with Telegram', '/auth/telegram/start') : ''}
-        </div>` : '<p class="notice">Google and Telegram sign-in are not configured.</p>'}
+        </div>` : '<p class="notice">Google sign-in is unavailable. Configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server.</p>'}
       <p class="auth-switch">New to the club? <a href="#register">Create an account</a></p>
     </section>`, { reading: true, className: 'auth-page' });
 }
@@ -100,7 +102,7 @@ export function registration(session, message = '') {
         field('confirm_password','Confirm password','',{type:'password',max:128,minLength:12,autocomplete:'new-password'}) +
         '<p class="muted">Use at least 12 characters.</p>','Create account',{className:'auth-form'})}
       ${session.providers.google ? `<div class="auth-divider"><span>or sign up with</span></div>
-        <div class="auth-providers">${button('Continue with Google', '/auth/google/start')}</div>` : ''}
+        <div class="auth-providers">${googleSignInButton()}</div>` : ''}
       <p class="auth-switch">Already have an account? <a href="#login">Sign in</a></p>
     </section>`, { reading: true, className: 'auth-page' });
 }

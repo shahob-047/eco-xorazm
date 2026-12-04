@@ -158,6 +158,8 @@
   .auth-divider::before,.auth-divider::after { content:"";height:1px;flex:1;background:var(--line) }
   .auth-providers { display:flex;gap:10px;flex-wrap:wrap }
   .auth-providers .button { flex:1;min-width:170px }
+  .auth-providers .google-signin { gap:12px;background:#fff;border-color:#dadce0;color:#3c4043 }
+  .google-mark { display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#fff;color:#4285f4;font:700 1.1rem Arial,sans-serif }
   .auth-switch { margin-top:24px;padding-top:18px;border-top:1px solid var(--line);text-align:center;font-size:.92rem }
   .auth-switch a { margin-left:3px;color:var(--green);font-weight:700 }
   .auth-recovery-steps { display:grid;gap:14px }
