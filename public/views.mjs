@@ -121,7 +121,7 @@ export function forgotPassword(session, message = '') {
               field('new_password','New password','',{type:'password',max:128,minLength:12,autocomplete:'new-password'}),
               'Save new password',{className:'auth-form'})}
           </div>`
-        : '<p class="notice">Password recovery is not configured. Contact the club administrator.</p>'}
+        : '<p class="notice">Password recovery is unavailable because email delivery is not configured. The site operator must set GMAIL_USER and GMAIL_APP_PASSWORD.</p>'}
       <p class="auth-switch"><a href="#login">Back to sign in</a></p>
     </section>`, { reading: true, className: 'auth-page' });
 }

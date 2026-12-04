@@ -33,3 +33,39 @@ test('OWNER_PASSWORD rejects weak configured values', t => {
   assert.throws(() => createAuth(db, { OWNER_PASSWORD: 'short' }, 'http://localhost:3000'),
     /OWNER_PASSWORD must be between 12 and 128 characters/);
 });
+
+test('owner password recovery survives auth reinitialization', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ownerPassword = 'owner-test-password-2026';
+  const newPassword = 'owner-reset-password-2026';
+  const env = {
+    OWNER_PASSWORD: ownerPassword,
+    GMAIL_USER: 'sender@example.test',
+    GMAIL_APP_PASSWORD: 'test-app-password',
+  };
+  let deliverCode;
+  const codeSent = new Promise(resolve => { deliverCode = resolve; });
+  const sendMail = async message => {
+    assert.equal(message.to, 'shahob0044@gmail.com');
+    deliverCode(message.code);
+  };
+  const auth = createAuth(db, env, 'http://localhost:3000', fetch, sendMail);
+  const req = { headers: {}, socket: { remoteAddress: '127.0.0.1' } };
+  const res = { appendHeader() {} };
+
+  await auth.requestPasswordReset(req, { email: 'shahob0044@gmail.com' });
+  const code = await codeSent;
+  await auth.resetPassword(req, res, {
+    email: 'shahob0044@gmail.com',
+    code,
+    new_password: newPassword,
+  });
+
+  const restartedAuth = createAuth(db, env, 'http://localhost:3000', fetch, sendMail);
+  await restartedAuth.passwordLogin(req, res, { email: 'shahob0044@gmail.com', password: newPassword });
+  await assert.rejects(restartedAuth.passwordLogin(req, res, {
+    email: 'shahob0044@gmail.com',
+    password: ownerPassword,
+  }), /Email or password is incorrect/);
+});

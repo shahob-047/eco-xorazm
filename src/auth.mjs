@@ -57,11 +57,10 @@ export function createAuth(db, env, origin, fetcher = fetch, sendMail, logger = 
       throw new Error('Cannot configure OWNER_PASSWORD because a different owner account already exists.');
     }
     const current = account && db.one('SELECT salt,password_hash FROM password_credentials WHERE user_id=?', account.id);
-    if (account?.is_owner && current &&
-      equal(scryptSync(password, current.salt, 64).toString('hex'), current.password_hash)) return;
+    if (account?.is_owner && current) return;
 
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = scryptSync(password, salt, 64).toString('hex');
+    const salt = current ? null : randomBytes(16).toString('hex');
+    const passwordHash = salt && scryptSync(password, salt, 64).toString('hex');
     db.transaction(() => {
       let userId;
       if (account) {
@@ -72,11 +71,12 @@ export function createAuth(db, env, origin, fetcher = fetch, sendMail, logger = 
           'password:' + random(), OWNER_EMAIL, 'Approved');
         userId = Number(result.lastInsertRowid);
       }
-      db.run(`INSERT INTO password_credentials (user_id,salt,password_hash) VALUES (?,?,?)
-        ON CONFLICT(user_id) DO UPDATE SET salt=excluded.salt,password_hash=excluded.password_hash`,
-        userId, salt, passwordHash);
-      db.run('DELETE FROM password_reset_codes WHERE user_id=?', userId);
-      db.run('DELETE FROM sessions WHERE user_id=?', userId);
+      if (salt) {
+        db.run('INSERT INTO password_credentials (user_id,salt,password_hash) VALUES (?,?,?)',
+          userId, salt, passwordHash);
+        db.run('DELETE FROM password_reset_codes WHERE user_id=?', userId);
+      }
+      if (!account?.is_owner) db.run('DELETE FROM sessions WHERE user_id=?', userId);
     });
   }
 
