@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt as scryptCallback, scryptSync, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { ensure, audit, limit } from './http.mjs';
 
@@ -44,6 +44,43 @@ export function createAuth(db, env, origin, fetcher = fetch, sendMail, logger = 
   };
   const resolvers = new Map();
   let lastCleanup = 0;
+
+  function configureOwnerPassword(password) {
+    if (password == null || password === '') return;
+    if (typeof password !== 'string' || password.length < 12 || password.length > 128) {
+      throw new Error('OWNER_PASSWORD must be between 12 and 128 characters.');
+    }
+
+    const account = db.one('SELECT * FROM users WHERE lower(email)=?', OWNER_EMAIL);
+    const owner = db.one('SELECT id FROM users WHERE is_owner=1');
+    if (owner && owner.id !== account?.id) {
+      throw new Error('Cannot configure OWNER_PASSWORD because a different owner account already exists.');
+    }
+    const current = account && db.one('SELECT salt,password_hash FROM password_credentials WHERE user_id=?', account.id);
+    if (account?.is_owner && current &&
+      equal(scryptSync(password, current.salt, 64).toString('hex'), current.password_hash)) return;
+
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = scryptSync(password, salt, 64).toString('hex');
+    db.transaction(() => {
+      let userId;
+      if (account) {
+        db.run("UPDATE users SET is_owner=1,membership_state='Approved' WHERE id=?", account.id);
+        userId = account.id;
+      } else {
+        const result = db.run('INSERT INTO users (google_subject,email,is_owner,membership_state) VALUES (?,?,1,?)',
+          'password:' + random(), OWNER_EMAIL, 'Approved');
+        userId = Number(result.lastInsertRowid);
+      }
+      db.run(`INSERT INTO password_credentials (user_id,salt,password_hash) VALUES (?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET salt=excluded.salt,password_hash=excluded.password_hash`,
+        userId, salt, passwordHash);
+      db.run('DELETE FROM password_reset_codes WHERE user_id=?', userId);
+      db.run('DELETE FROM sessions WHERE user_id=?', userId);
+    });
+  }
+
+  configureOwnerPassword(env.OWNER_PASSWORD);
 
   function cleanupAuthState() {
     const now = Date.now();
